@@ -1,0 +1,189 @@
+require('dotenv').config();
+const express = require('express');
+const mysql = require('mysql2');
+const port = process.env.PORT || 3000;
+const cors = require('cors');
+
+const app = express();
+app.use(cors());
+
+const connection = mysql.createConnection({
+  host: 'localhost',
+  user: 'root',
+  password: '@WAK1331',
+  database: 'movie_watch_list'
+});
+
+connection.connect((err) => {
+  if (err) {
+    console.error('Error connecting to MySQL:', err);
+    return;
+  }
+  console.log('Connected to MySQL database');
+});
+
+app.use(express.json());
+
+function parseValidYear(value) {
+  const year = Number(value);
+  const currentYear = new Date().getFullYear();
+  if (!Number.isInteger(year) || year < 1888 || year > currentYear + 1) {
+    return null;
+  }
+  return year;
+}
+
+app.get('/movies', (req, res) => {
+  const query = `
+    SELECT id, title, year_of_publish, watched
+    FROM movies
+    WHERE is_deleted = 0
+    ORDER BY id ASC
+  `;
+
+  connection.query(query, (err, results) => {
+    if (err) {
+      console.error('Error fetching movies:', err);
+      return res.status(500).json({ error: 'Error fetching movies' });
+    }
+
+    res.json(results);
+  });
+});
+
+app.get('/movies/search', (req, res) => {
+  const title = req.query.title;
+
+  if (!title || typeof title !== 'string' || !title.trim()) {
+    return res.status(400).json({ error: 'Search title is required' });
+  }
+
+  const searchTitle = `%${title.trim()}%`;
+
+  const query = `
+    SELECT id, title, year_of_publish, watched
+    FROM movies
+    WHERE title LIKE ?
+      AND is_deleted = 0
+    ORDER BY id ASC
+  `;
+
+  connection.query(query, [searchTitle], (err, results) => {
+    if (err) {
+      console.error('Error searching movies:', err);
+      return res.status(500).json({ error: 'Error searching movies' });
+    }
+
+    res.json(results);
+  });
+});
+
+
+app.post('/movies', (req, res) => {
+  const { title, year_of_publish } = req.body;
+
+  if (!title || typeof title !== 'string' || !title.trim()) {
+    return res.status(400).json({ error: 'title is required' });
+  }
+
+  const year = parseValidYear(year_of_publish);
+  if (year === null) {
+    return res.status(400).json({ error: 'year_of_publish must be a valid year' });
+  }
+
+  const trimmedTitle = title.trim().slice(0, 200);
+  const query = 'INSERT INTO movies (title, year_of_publish) VALUES (?, ?)';
+
+  connection.query(query, [trimmedTitle, year], (err, results) => {
+    if (err) {
+      console.error('Error adding movie:', err);
+      return res.status(500).json({ error: 'Error adding movie' });
+    }
+    res.status(201).json({ id: results.insertId, title: trimmedTitle, year_of_publish: year });
+  });
+});
+
+app.put('/movies/:id', (req, res) => {
+  const movieId = Number.parseInt(req.params.id, 10);
+  if (!Number.isInteger(movieId) || movieId <= 0) {
+    return res.status(400).json({ error: 'Invalid movie id' });
+  }
+
+  const { title, year_of_publish } = req.body;
+  if (!title || typeof title !== 'string' || !title.trim()) {
+    return res.status(400).json({ error: 'title is required' });
+  }
+
+  const year = parseValidYear(year_of_publish);
+  if (year === null) {
+    return res.status(400).json({ error: 'year_of_publish must be a valid year' });
+  }
+
+  const trimmedTitle = title.trim().slice(0, 200);
+  const query = 'UPDATE movies SET title = ?, year_of_publish = ? WHERE id = ?';
+
+  connection.query(query, [trimmedTitle, year, movieId], (err, results) => {
+    if (err) {
+      console.error('Error updating movie:', err);
+      return res.status(500).json({ error: 'Error updating movie' });
+    }
+    if (results.affectedRows === 0) {
+      return res.status(404).json({ error: 'Movie not found' });
+    }
+    res.json({ id: movieId, title: trimmedTitle, year_of_publish: year });
+  });
+});
+
+app.put('/movies/:id/watched', (req, res) => {
+    
+    const movieId = Number.parseInt(req.params.id, 10);
+
+    if (!Number.isInteger(movieId) || movieId <= 0) {
+        return res.status(400).json({ error: 'Invalid movie id' });
+    }
+
+    const { watched } = req.body;
+
+    const query = 'UPDATE movies SET watched = ? WHERE id = ?';
+
+    connection.query(query, [watched, movieId], (err, results) => {
+        if (err) {
+            console.error('Error updating watched status:', err);
+            return res.status(500).json({ error: 'Error updating watched status' });
+        }
+
+        if (results.affectedRows === 0) {
+            return res.status(404).json({ error: 'Movie not found' });
+        }
+
+        res.json({
+            id: movieId,
+            watched: watched
+        });
+    });
+});
+
+app.delete('/movies/:id', (req, res) => {
+  const movieId = Number.parseInt(req.params.id, 10);
+  if (!Number.isInteger(movieId) || movieId <= 0) {
+    return res.status(400).json({ error: 'Invalid movie id' });
+  }
+
+  const query = 'DELETE FROM movies WHERE id = ?';
+
+  connection.query(query, [movieId], (err, results) => {
+    if (err) {
+      console.error('Error deleting movie:', err);
+      return res.status(500).json({ error: 'Error deleting movie' });
+    }
+    if (results.affectedRows === 0) {
+      return res.status(404).json({ error: 'Movie not found' });
+    }
+    res.json({ message: 'Movie deleted successfully' });
+  });
+});
+
+app.listen(port, () => {
+  console.log(`Server is running on port ${port}`);
+});
+
